@@ -1,16 +1,17 @@
 # Monica behind nginx. Someone signs up, the queue worker sends them the email
 # to verify their address, and the setup runs a second time.
-module: {
-  name = "monica";
+package: {
+  name = "monica_6";
 
   nodes.server =
     { pkgs, ... }:
     {
-      imports = [ module ];
+      imports = [ ./module.nix ];
       virtualisation.memorySize = 2048;
 
-      services.monica = {
+      services.monica_6 = {
         enable = true;
+        inherit package;
         hostName = "localhost";
         settings = {
           APP_URL = "http://localhost";
@@ -30,8 +31,8 @@ module: {
         return server.succeed(shlex.join(command))
 
 
-    server.wait_for_unit("monica-queue.service")
-    server.wait_for_unit("monica-scheduler.service")
+    server.wait_for_unit("monica_6-queue.service")
+    server.wait_for_unit("monica_6-scheduler.service")
     server.wait_for_unit("nginx.service")
     server.wait_for_open_port(80)
 
@@ -51,14 +52,14 @@ module: {
         redirect = curl(*form, "--output", "/dev/null", "--write-out", "%{redirect_url}", "http://localhost/register")
         # Monica's links are HTTPS in production.
         assert redirect == "https://localhost/verify-email", redirect
-        server.wait_until_succeeds("journalctl -u monica-queue.service | grep 'VerifyEmail .* DONE'")
+        server.wait_until_succeeds("journalctl -u monica_6-queue.service | grep 'VerifyEmail .* DONE'")
 
     with subtest("artisan reaches the database"):
-        server.succeed("monica monica:make-administrator --email=ada@example.org")
+        server.succeed("monica_6 monica:make-administrator --email=ada@example.org")
 
     with subtest("the setup runs again, and Monica with it"):
-        server.systemctl("restart monica-setup.service")
-        server.wait_for_unit("phpfpm-monica.service")
+        server.systemctl("restart monica_6-setup.service")
+        server.wait_for_unit("phpfpm-monica_6.service")
         curl("http://localhost/up")
   '';
 }

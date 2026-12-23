@@ -19,22 +19,24 @@
         );
     in
     {
-      # Replaces the Monica 4 of nixpkgs.
+      # Next to nixpkgs' Monica 4, which is pkgs.monica.
       overlays.default = final: prev: {
-        monica = final.callPackage ./nix/package.nix { };
+        monica_6 = final.callPackage ./nix/package.nix { };
+        monica_6-from-source = final.callPackage ./nix/from-source.nix { };
       };
 
       packages = forAllSystems (pkgs: {
-        inherit (pkgs) monica;
-        default = pkgs.monica;
+        inherit (pkgs) monica_6 monica_6-from-source;
+        default = pkgs.monica_6;
       });
 
-      # Its package is pkgs.monica, from the overlay.
+      # Its package is pkgs.monica_6, from the overlay.
       nixosModules.default = ./nix/module.nix;
 
       checks = forAllSystems (pkgs: {
-        inherit (pkgs) monica;
-        nixos = pkgs.testers.runNixOSTest (import ./nix/test.nix self.nixosModules.default);
+        inherit (pkgs) monica_6 monica_6-from-source;
+        nixos = pkgs.monica_6.tests.nixos;
+        nixos-from-source = pkgs.monica_6-from-source.tests.nixos;
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);

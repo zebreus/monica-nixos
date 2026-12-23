@@ -5,7 +5,7 @@
   ...
 }:
 let
-  cfg = config.services.monica;
+  cfg = config.services.monica_6;
   inherit (lib) mkOption types;
 
   # The limits of Monica's Docker images: an account import can have 512 MB.
@@ -23,18 +23,18 @@ let
     _: value: if lib.isBool value then lib.boolToString value else toString value
   ) (removeAttrs cfg.settings (lib.attrNames secrets));
 
-  # Only the setup has the settings: it caches them in /run/monica, where the
-  # others read them. When it runs again, it makes that folder again, so they
-  # restart with it.
+  # Only the setup has the settings: it caches them in /run/monica_6, where
+  # the others read them. When it runs again, it makes that folder again, so
+  # they restart with it.
   afterSetup = {
-    requires = [ "monica-setup.service" ];
-    after = [ "monica-setup.service" ];
-    partOf = [ "monica-setup.service" ];
+    requires = [ "monica_6-setup.service" ];
+    after = [ "monica_6-setup.service" ];
+    partOf = [ "monica_6-setup.service" ];
   };
   serviceConfig = {
-    User = "monica";
-    Group = "monica";
-    StateDirectory = "monica";
+    User = "monica_6";
+    Group = "monica_6";
+    StateDirectory = "monica_6";
     StateDirectoryMode = "0700";
     UMask = "0077";
 
@@ -68,13 +68,10 @@ let
     };
 in
 {
-  # nixpkgs' module for Monica 4, which has the same name.
-  disabledModules = [ "services/web-apps/monica.nix" ];
+  options.services.monica_6 = {
+    enable = lib.mkEnableOption "Monica 6, a personal relationship manager";
 
-  options.services.monica = {
-    enable = lib.mkEnableOption "Monica, a personal relationship manager";
-
-    package = lib.mkPackageOption pkgs "monica" { };
+    package = lib.mkPackageOption pkgs "monica_6" { };
 
     hostName = mkOption {
       type = types.str;
@@ -100,11 +97,12 @@ in
           APP_URL = mkOption {
             type = types.str;
             default = "https://${cfg.hostName}";
-            defaultText = lib.literalExpression ''"https://''${config.services.monica.hostName}"'';
+            defaultText = lib.literalExpression ''"https://''${config.services.monica_6.hostName}"'';
             description = "The URL that Monica is reached at.";
           };
           APP_KEY_FILE = mkOption {
             type = types.path;
+            example = "/run/secrets/monica-key";
             description = ''
               A file with the key that Monica encrypts with. Make it with
               `echo base64:$(head -c 32 /dev/urandom | base64)`. Monica can't
@@ -136,45 +134,45 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.monica.settings = {
+    services.monica_6.settings = {
       # Monica caches its configuration only in production.
       APP_ENV = "production";
       DB_CONNECTION = "pgsql";
       DB_HOST = "/run/postgresql";
-      DB_DATABASE = "monica";
-      DB_USERNAME = "monica";
+      DB_DATABASE = "monica_6";
+      DB_USERNAME = "monica_6";
       QUEUE_CONNECTION = "database";
       # Without it, accounts have the limits of the cloud's free plan.
       MONICA_SELF_HOSTED = lib.mkDefault true;
       LOG_CHANNEL = lib.mkDefault "syslog";
     };
 
-    users.users.monica = {
+    users.users.monica_6 = {
       isSystemUser = true;
-      group = "monica";
+      group = "monica_6";
     };
-    users.groups.monica = { };
+    users.groups.monica_6 = { };
 
     # Monica's artisan, for commands like monica:make-administrator.
     environment.systemPackages = [
-      (pkgs.writeShellScriptBin "monica" ''
-        exec ${lib.getExe' pkgs.util-linux "runuser"} -u monica -- ${artisan} "$@"
+      (pkgs.writeShellScriptBin "monica_6" ''
+        exec ${lib.getExe' pkgs.util-linux "runuser"} -u monica_6 -- ${artisan} "$@"
       '')
     ];
 
     services.postgresql = {
       enable = true;
-      ensureDatabases = [ "monica" ];
+      ensureDatabases = [ "monica_6" ];
       ensureUsers = [
         {
-          name = "monica";
+          name = "monica_6";
           ensureDBOwnership = true;
         }
       ];
     };
 
     systemd.services = {
-      monica-setup = {
+      monica_6-setup = {
         description = "Setup of Monica";
         wantedBy = [ "multi-user.target" ];
         requires = [ "postgresql.target" ];
@@ -183,7 +181,7 @@ in
         serviceConfig = serviceConfig // {
           Type = "oneshot";
           RemainAfterExit = true;
-          RuntimeDirectory = "monica";
+          RuntimeDirectory = "monica_6";
           RuntimeDirectoryMode = "0700";
           LoadCredential = lib.mapAttrsToList (
             name: file: "${lib.removeSuffix "_FILE" name}:${file}"
@@ -195,21 +193,21 @@ in
           done
           # The target of public/storage, and the compiled views, whose folder
           # Laravel needs to exist.
-          mkdir -p /var/lib/monica/{app/public,framework/views}
+          mkdir -p /var/lib/monica_6/{app/public,framework/views}
           # The database first: Monica only caches its configuration once the
           # database has the table of its cache.
           ${artisan} monica:setup --force --deploy
           ${artisan} monica:setup --force --build
         '';
       };
-      monica-queue = worker "Queue worker of Monica" "queue:work --sleep=10 --timeout=0 --tries=3 --queue=high,default,low";
-      monica-scheduler = worker "Scheduler of Monica" "schedule:work";
-      phpfpm-monica = afterSetup;
+      monica_6-queue = worker "Queue worker of Monica" "queue:work --sleep=10 --timeout=0 --tries=3 --queue=high,default,low";
+      monica_6-scheduler = worker "Scheduler of Monica" "schedule:work";
+      phpfpm-monica_6 = afterSetup;
     };
 
-    services.phpfpm.pools.monica = {
-      user = "monica";
-      group = "monica";
+    services.phpfpm.pools.monica_6 = {
+      user = "monica_6";
+      group = "monica_6";
       phpPackage = php;
       settings = {
         "listen.owner" = config.services.nginx.user;
@@ -226,9 +224,14 @@ in
         extraConfig = "client_max_body_size 512m;";
         locations."/".tryFiles = "$uri /index.php$is_args$args";
         locations."= /index.php".extraConfig = ''
-          fastcgi_pass unix:${config.services.phpfpm.pools.monica.socket};
+          fastcgi_pass unix:${config.services.phpfpm.pools.monica_6.socket};
         '';
       };
     };
+  };
+
+  meta = {
+    maintainers = [ lib.maintainers.zebreus ];
+    doc = ./module.md;
   };
 }
