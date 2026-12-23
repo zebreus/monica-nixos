@@ -13,6 +13,7 @@ package: {
         enable = true;
         inherit package;
         hostName = "localhost";
+        flags.carddav = true;
         settings = {
           APP_URL = "http://localhost";
           APP_KEY_FILE = pkgs.writeText "key" "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -56,6 +57,7 @@ package: {
 
     with subtest("artisan reaches the database"):
         server.succeed("monica_6 monica:make-administrator --email=ada@example.org")
+        server.succeed("monica_6 monica:list-flags | grep 'carddav: on for every account'")
 
     with subtest("the setup runs again, and Monica with it"):
         server.systemctl("restart monica_6-setup.service")

@@ -83,6 +83,19 @@ in
       '';
     };
 
+    flags = mkOption {
+      type = types.attrsOf types.bool;
+      default = { };
+      example = {
+        carddav = true;
+        file-upload = true;
+      };
+      description = ''
+        Monica's flags, switched on or off for every account. `monica_6
+        monica:list-flags` lists them.
+      '';
+    };
+
     settings = mkOption {
       type = types.submodule {
         freeformType =
@@ -198,7 +211,12 @@ in
           # database has the table of its cache.
           ${artisan} monica:setup --force --deploy
           ${artisan} monica:setup --force --build
-        '';
+        ''
+        + lib.concatStrings (
+          lib.mapAttrsToList (flag: on: ''
+            ${artisan} monica:switch-flag ${lib.escapeShellArg flag} ${if on then "on" else "off"} --every-account
+          '') cfg.flags
+        );
       };
       monica_6-queue = worker "Queue worker of Monica" "queue:work --sleep=10 --timeout=0 --tries=3 --queue=high,default,low";
       monica_6-scheduler = worker "Scheduler of Monica" "schedule:work";

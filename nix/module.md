@@ -43,6 +43,10 @@ describes. For a secret, give a file: a setting whose name ends in `_FILE` sets
 the setting without the suffix to the content of the file. For example,
 `MAIL_PASSWORD_FILE` sets `MAIL_PASSWORD`.
 
+Some features are off until a flag switches them on, like CardDAV and CalDAV
+with `carddav`, and photos and files with `file-upload`.
+[](#opt-services.monica_6.flags) switches flags for every account.
+
 ## Administrators {#module-services-monica_6-administrators}
 
 The module installs `monica_6`, which runs Monica's artisan as the user
