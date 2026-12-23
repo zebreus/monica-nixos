@@ -230,8 +230,7 @@ in
     };
   };
 
-  meta = {
-    maintainers = [ lib.maintainers.zebreus ];
-    doc = ./module.md;
-  };
+  # Not doc = ./module.md, which only builds in nixpkgs' manual: elsewhere the
+  # manual has neither this module's options nor redirects for its ids.
+  meta.maintainers = [ lib.maintainers.zebreus ];
 }
