@@ -1,0 +1,234 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.services.monica;
+  inherit (lib) mkOption types;
+
+  # The limits of Monica's Docker images: an account import can have 512 MB.
+  php = pkgs.php84.buildEnv {
+    extraConfig = ''
+      memory_limit = 512M
+      upload_max_filesize = 512M
+      post_max_size = 512M
+    '';
+  };
+  artisan = "${lib.getExe php} ${cfg.package}/artisan";
+
+  secrets = lib.filterAttrs (name: _: lib.hasSuffix "_FILE" name) cfg.settings;
+  environment = lib.mapAttrs (
+    _: value: if lib.isBool value then lib.boolToString value else toString value
+  ) (removeAttrs cfg.settings (lib.attrNames secrets));
+
+  # Only the setup has the settings: it caches them in /run/monica, where the
+  # others read them. When it runs again, it makes that folder again, so they
+  # restart with it.
+  afterSetup = {
+    requires = [ "monica-setup.service" ];
+    after = [ "monica-setup.service" ];
+    partOf = [ "monica-setup.service" ];
+  };
+  serviceConfig = {
+    User = "monica";
+    Group = "monica";
+    StateDirectory = "monica";
+    StateDirectoryMode = "0700";
+    UMask = "0077";
+
+    LockPersonality = true;
+    NoNewPrivileges = true;
+    PrivateDevices = true;
+    PrivateTmp = true;
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectHome = true;
+    ProtectHostname = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    ProtectSystem = "full";
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [ "@system-service" ];
+  };
+  worker =
+    description: command:
+    afterSetup
+    // {
+      inherit description;
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = serviceConfig // {
+        ExecStart = "${artisan} ${command}";
+        Restart = "always";
+      };
+    };
+in
+{
+  # nixpkgs' module for Monica 4, which has the same name.
+  disabledModules = [ "services/web-apps/monica.nix" ];
+
+  options.services.monica = {
+    enable = lib.mkEnableOption "Monica, a personal relationship manager";
+
+    package = lib.mkPackageOption pkgs "monica" { };
+
+    hostName = mkOption {
+      type = types.str;
+      example = "monica.example.org";
+      description = ''
+        The name of the nginx virtual host that serves Monica. Monica's links
+        are always HTTPS, so add TLS to it, or put a reverse proxy with TLS in
+        front.
+      '';
+    };
+
+    settings = mkOption {
+      type = types.submodule {
+        freeformType =
+          with types;
+          attrsOf (oneOf [
+            bool
+            int
+            str
+            path
+          ]);
+        options = {
+          APP_URL = mkOption {
+            type = types.str;
+            default = "https://${cfg.hostName}";
+            defaultText = lib.literalExpression ''"https://''${config.services.monica.hostName}"'';
+            description = "The URL that Monica is reached at.";
+          };
+          APP_KEY_FILE = mkOption {
+            type = types.path;
+            description = ''
+              A file with the key that Monica encrypts with. Make it with
+              `echo base64:$(head -c 32 /dev/urandom | base64)`. Monica can't
+              read what it encrypted with another key, like the secrets of
+              two-factor logins.
+            '';
+          };
+        };
+      };
+      default = { };
+      example = {
+        MONICA_REGISTRATION_ENABLED = false;
+        MAIL_MAILER = "smtp";
+        MAIL_HOST = "mail.example.org";
+        MAIL_PORT = 465;
+        MAIL_USERNAME = "monica@example.org";
+        MAIL_PASSWORD_FILE = "/run/secrets/monica-mail";
+        MAIL_FROM_ADDRESS = "monica@example.org";
+      };
+      description = ''
+        Monica's settings, which
+        [.env.example](https://github.com/monicahq/monica/blob/main/.env.example)
+        describes. A setting whose name ends in `_FILE` is the file that has
+        the value of the setting without the suffix: `MAIL_PASSWORD_FILE` sets
+        `MAIL_PASSWORD`. Use them for secrets, which then stay out of the Nix
+        store.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    services.monica.settings = {
+      # Monica caches its configuration only in production.
+      APP_ENV = "production";
+      DB_CONNECTION = "pgsql";
+      DB_HOST = "/run/postgresql";
+      DB_DATABASE = "monica";
+      DB_USERNAME = "monica";
+      QUEUE_CONNECTION = "database";
+      # Without it, accounts have the limits of the cloud's free plan.
+      MONICA_SELF_HOSTED = lib.mkDefault true;
+      LOG_CHANNEL = lib.mkDefault "syslog";
+    };
+
+    users.users.monica = {
+      isSystemUser = true;
+      group = "monica";
+    };
+    users.groups.monica = { };
+
+    # Monica's artisan, for commands like monica:make-administrator.
+    environment.systemPackages = [
+      (pkgs.writeShellScriptBin "monica" ''
+        exec ${lib.getExe' pkgs.util-linux "runuser"} -u monica -- ${artisan} "$@"
+      '')
+    ];
+
+    services.postgresql = {
+      enable = true;
+      ensureDatabases = [ "monica" ];
+      ensureUsers = [
+        {
+          name = "monica";
+          ensureDBOwnership = true;
+        }
+      ];
+    };
+
+    systemd.services = {
+      monica-setup = {
+        description = "Setup of Monica";
+        wantedBy = [ "multi-user.target" ];
+        requires = [ "postgresql.target" ];
+        after = [ "postgresql.target" ];
+        inherit environment;
+        serviceConfig = serviceConfig // {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "monica";
+          RuntimeDirectoryMode = "0700";
+          LoadCredential = lib.mapAttrsToList (
+            name: file: "${lib.removeSuffix "_FILE" name}:${file}"
+          ) secrets;
+        };
+        script = ''
+          for secret in "$CREDENTIALS_DIRECTORY"/*; do
+            export "''${secret##*/}=$(< "$secret")"
+          done
+          # The target of public/storage, and the compiled views, whose folder
+          # Laravel needs to exist.
+          mkdir -p /var/lib/monica/{app/public,framework/views}
+          # The database first: Monica only caches its configuration once the
+          # database has the table of its cache.
+          ${artisan} monica:setup --force --deploy
+          ${artisan} monica:setup --force --build
+        '';
+      };
+      monica-queue = worker "Queue worker of Monica" "queue:work --sleep=10 --timeout=0 --tries=3 --queue=high,default,low";
+      monica-scheduler = worker "Scheduler of Monica" "schedule:work";
+      phpfpm-monica = afterSetup;
+    };
+
+    services.phpfpm.pools.monica = {
+      user = "monica";
+      group = "monica";
+      phpPackage = php;
+      settings = {
+        "listen.owner" = config.services.nginx.user;
+        "listen.group" = config.services.nginx.group;
+        pm = "ondemand";
+        "pm.max_children" = 16;
+      };
+    };
+
+    services.nginx = {
+      enable = true;
+      virtualHosts.${cfg.hostName} = {
+        root = "${cfg.package}/public";
+        extraConfig = "client_max_body_size 512m;";
+        locations."/".tryFiles = "$uri /index.php$is_args$args";
+        locations."= /index.php".extraConfig = ''
+          fastcgi_pass unix:${config.services.phpfpm.pools.monica.socket};
+        '';
+      };
+    };
+  };
+}
